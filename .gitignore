@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+# 状态文件(凭证、节点库、ISP 缓存)只存在本机,绝不进仓库
+*.json
+*.log
+*.ovpn
+*.crt
+*.key
+node.ovpn
+vpn-auth.txt
+# macOS
+.DS_Store
