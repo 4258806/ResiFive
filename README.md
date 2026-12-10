@@ -1,0 +1,132 @@
+# ResiFive
+
+VPNGate 免费住宅 IP 节点管理 + sing-box 五合一协议，一个工具全包。
+
+- **下层**：拉 VPNGate 的免费节点（志愿者共享的住宅 IP），从本机实测延迟和端口，挑最快的连上，断了自动重选；出口是一个本地 SOCKS5 代理。
+- **上层**：sing-box 五合一协议——VLESS Reality、VMess WS、Hysteria2、TUIC、AnyTLS，出站统一走下层的隧道代理，出口就是 VPNGate 节点。
+- 一个命令 `rf` 全管，不用记一堆脚本。
+
+## 为什么做这个
+
+现成的工具各有短板：AimiliVPN 的面板好用，但安装脚本只在 Ubuntu 上装 SoftEther，Debian 上全球库直接报“组件未安装”；九合一协议太多，11 个里一半用不上。ResiFive 只做 5 个最常用的协议，Debian 和 Ubuntu 从一开始就都支持，代理端口定死永不改版，缺什么组件一键装上。
+
+## 安装
+
+目标机 Debian 13 或 Ubuntu 22.04/24.04，root 跑：
+
+```bash
+bash install.sh
+```
+
+安装脚本会：
+
+1. 装基础依赖（openvpn、curl、jq、python3、openssl 等）。
+2. 装 SoftEther 客户端——Ubuntu 走 apt，Debian 走源码编译（Debian 仓库里没有这个包）。
+3. 调勇哥的 sing-box-yg 安装器装 sing-box（每次都从 GitHub 主分支拉最新版）。
+4. 把 `rf` 命令装到 `/usr/local/bin/rf`。
+
+重复跑没事，每一步都先检查装没装，装过就跳过。
+
+## 用法
+
+```bash
+rf selftest              # 离线自测，不联网
+rf list --country JP,KR --top 10    # 列出候选节点（★=收藏，·=已在积累库）
+rf list --saved          # 只看已积累的节点（不联网）
+rf test --country JP --top 5        # 本机 ping + 端口探测，看真实延迟和 ISP
+rf pick --country JP --out node.ovpn  # 按实测挑最优，默认只挑住宅 ISP
+rf pick --any            # 任何 ISP 都要（包括机房 IP）
+rf connect --yes         # 连上最快节点（需 root，会改默认路由）
+rf status                # 当前隧道与节点
+rf disconnect            # 断开隧道
+rf singbox --apply       # 生成五合一配置，写到 sing-box 并重启
+rf exit [tunnel|direct]  # 查看/切换出口模式
+rf cdn [show|set <IP>|clear]  # 设置 CDN 优选地址（VMess-WS 专用，可选）
+rf fav <IP>              # 收藏一个已测过的节点
+rf unfav <IP>            # 取消收藏
+rf favs                  # 列出已积累的节点（收藏优先）
+```
+
+连上之后，客户端填五合一的节点就能用。
+
+## 出口切换（核心功能）
+
+两个出口，随时切：
+
+```bash
+rf exit            # 查看当前出口模式
+rf exit tunnel     # 住宅 IP 出口：走 VPNGate 隧道，注册、解锁用它（默认）
+rf exit direct     # VPS 直连出口：更快，日常用它
+```
+
+切完重跑 `rf singbox --apply` 使生效。配置生成时按当前模式决定出站走隧道还是直连。
+
+## CDN 优选（VMess-WS 专用，可选）
+
+只有当 VPS IP 被墙、连不上、或者连接不稳定时才用得上，平时不用：
+
+```bash
+rf cdn set 104.16.0.1 --domain example.com   # 设置优选 IP
+rf cdn              # 查看当前是否已设置
+rf cdn clear        # 清除
+```
+
+重要：**优选改的是客户端连到 VPS 的入口，不是出口 IP**。客户端改连优选 IP 进 VPS（Host/SNI 还是域名），注册时服务方看到的仍是 VPNGate 住宅出口 IP，这一点不会变。别误以为优选能换出口 IP。
+
+注意：
+
+- CSV 里的 Ping/速度是 VPNGate 日本侧测的，到你机器的真实延迟一定要用 `rf test` 从本机测。
+- 节点是志愿者共享的，随时上下线，住宅 IP 也随时会变，列表只是快照，要定时重拉重测。
+- `rf connect` 会改本机默认路由，脚本已尽量给当前 SSH 连接留直连路由；v0.3 会改成策略路由（只让代理流量走隧道）。
+
+## 按 ISP 挑节点（v0.2）
+
+注册用的出口必须是住宅 ISP，不能是机房 IP。VPNGate 的 CSV 里没有 ISP 字段，`rf pick` / `rf connect` 会对实测过的候选节点走 ip-api.com 免费接口批量查 ISP（无密钥，结果缓存 7 天），认出 SoftEther、云厂商、机房 ASN 后排除，只留住宅 ISP 的节点，再按实测延迟排：
+
+```bash
+rf pick                  # 默认：只挑住宅 ISP
+rf pick --any            # 任何 ISP 都要（包括机房 IP）
+rf connect --any         # 连线时也一样
+```
+
+分类是启发式规则（见 `rf.py` 里的 `classify_isp` 和 `DATACENTER_PATTERNS`）：只列“肯定不是家宽”的模式，宁可漏判也不错杀；默认是家宽推定。误判时用 `--any` 绕过，或在代码里补规则。
+
+## IP 积累（v0.2）
+
+好 IP 靠长期测试沉淀，不是单次拉完。每次 `list` / `test` / `pick` / `connect` 都把节点记进 `~/.local/share/resifive/nodes.json`（IP、国家、ISP、最后见到、最后实测延迟、成功/失败次数、收藏标记），最多存 500 条，收藏的永不淘汰：
+
+```bash
+rf list --saved          # 只看已积累的节点（不联网）
+rf fav 219.100.37.194    # 收藏一个已测过的节点
+rf favs                  # 列出已积累的节点（收藏优先）
+rf unfav 219.100.37.194  # 取消收藏
+```
+
+`rf list` 会把已在库里的节点标出来（★=收藏，·=已见过），本次没上线的已存节点也会单独列出最后一次见到时间。
+
+## 端口（冻结，永不改版）
+
+| 用途 | 端口 |
+| --- | --- |
+| 隧道 SOCKS5 代理（只监听本机） | 11801 |
+| VLESS Reality | 14443 |
+| VMess WS | 14444 |
+| Hysteria2 | 14445 |
+| TUIC | 14446 |
+| AnyTLS | 14447 |
+
+端口常量只在 `singbox.py` 的 `PORTS` 里定义一处。改端口宁可大版本号升级加明确通告，也不悄悄换。
+
+## 致谢
+
+- **yonggekkk/sing-box-yg**：五合一协议脚本，sing-box 内核与 `sb` 管理命令都由它安装；五合一本身的功劳是勇哥的。
+- **VPNGate + SoftEther**：节点全部来自 VPNGate 公开接口，SoftEther 是筑波大学的开源项目。
+- **AimiliVPN**：面板设计（筛选、收藏、测速、延时显示）的参考。
+
+## 许可证
+
+GPL-3.0（与 sing-box-yg 一致）。
+
+## 路线图
+
+见 [DESIGN.md](DESIGN.md)。v0.1 是命令行版；v0.2 加按 ISP 挑节点和 IP 积累；v0.3 加 SoftEther 直连、冷备池、自动刷新、网页面板。
