@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ResiFive 面板</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>ResiFive 面板 <small>VPNGate 住宅 IP + sing-box 五合一</small></h1>
+  <span class="spacer"></span>
+  <span id="exit-badge"></span>
+  <button onclick="logout()">退出登录</button>
+</header>
+<nav class="tabs">
+  <button data-tab="dash" class="active" onclick="showTab('dash')">仪表盘</button>
+  <button data-tab="nodes" onclick="showTab('nodes')">节点</button>
+  <button data-tab="favs" onclick="showTab('favs')">收藏 / 积累</button>
+  <button data-tab="settings" onclick="showTab('settings')">设置</button>
+</nav>
+<main>
+  <div id="msg"></div>
+
+  <section id="view-dash" class="view active">
+    <h2>仪表盘</h2>
+    <div class="cards" id="dash-cards"></div>
+    <h3>隧道</h3>
+    <div id="dash-tunnel"></div>
+    <h3>五合一协议 (sing-box)</h3>
+    <div id="dash-singbox"></div>
+    <h3>组件</h3>
+    <div id="dash-components"></div>
+    <div class="toolbar" style="margin-top:16px">
+      <button onclick="loadDash()">刷新</button>
+      <button onclick="connect()" id="btn-connect">连接最优节点</button>
+      <button onclick="disconnect()" id="btn-disconnect" class="danger">断开隧道</button>
+    </div>
+  </section>
+
+  <section id="view-nodes" class="view">
+    <h2>节点</h2>
+    <div class="toolbar">
+      <label>国家</label>
+      <input type="text" id="nodes-country" placeholder="US,KR,JP（留空=全部）" size="20">
+      <label><input type="checkbox" id="nodes-residential" checked> 仅住宅 ISP</label>
+      <label>数量</label>
+      <select id="nodes-top">
+        <option>10</option><option selected>20</option><option>50</option>
+      </select>
+      <button onclick="loadNodes()">拉取列表</button>
+      <button onclick="pickNode()" class="secondary">挑最优（不连）</button>
+    </div>
+    <div id="nodes-pick"></div>
+    <div id="nodes-list"></div>
+    <p class="note">CSV 里的 Ping/速度是 VPNGate 侧的数，实测延迟以“测速”为准。
+    ★=已收藏，·=已在积累库里。节点是志愿者共享的，随时上下线，列表只是快照。</p>
+  </section>
+
+  <section id="view-favs" class="view">
+    <h2>收藏 / 积累</h2>
+    <div class="toolbar">
+      <button onclick="loadFavs()">刷新</button>
+    </div>
+    <div id="favs-list"></div>
+    <p class="note">好 IP 靠长期测试沉淀，不是单次拉取。收藏的永不淘汰。
+    最后见到时间越近，节点还在的可能性越大。</p>
+  </section>
+
+  <section id="view-settings" class="view">
+    <h2>设置</h2>
+    <label>出口模式</label>
+    <select id="set-exit">
+      <option value="tunnel">住宅 IP 出口（VPNGate 隧道）— 注册、解锁用</option>
+      <option value="direct">VPS 直连出口 — 更快，日常用</option>
+    </select>
+    <p class="note">切换后会自动重载五合一配置并重启 sing-box 使生效。</p>
+    <label>落地国家（注册用的出口 IP 国家）</label>
+    <input type="text" id="set-landing" maxlength="2" size="4">
+    <div id="landing-count" class="note"></div>
+    <label>CDN 优选地址（VMess-WS 专用，可选）</label>
+    <input type="text" id="set-cdn-ip" placeholder="留空=不设，如 104.16.0.1">
+    <label>配套域名（SNI/Host，可选）</label>
+    <input type="text" id="set-cdn-domain" placeholder="留空=跟 VPS 域名相同">
+    <p class="note">CDN 优选只有当 VPS IP 被墙、连不上或不稳定时才用得上，平时不用。
+    <b>优选改的是客户端连到 VPS 的入口，不是出口 IP；注册时服务方看到的仍是住宅出口 IP。</b></p>
+    <div class="toolbar">
+      <button onclick="saveSettings()">保存设置</button>
+      <button onclick="applySingbox()" class="secondary">重载五合一配置</button>
+    </div>
+    <div id="settings-msg"></div>
+  </section>
+</main>
+<footer>ResiFive v0.1 面板 · 仅 Python 标准库 · 代码见 GitHub 4258806/ResiFive</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
