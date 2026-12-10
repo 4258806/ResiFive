@@ -27,6 +27,33 @@ bash install.sh
 
 重复跑没事，每一步都先检查装没装，装过就跳过。
 
+## 网页面板
+
+命令行之外还有一个网页版面板（Python 标准库，不用额外依赖），装在同一台机器上，走 nginx + HTTPS：
+
+```bash
+PANEL_DOMAIN=你的域名 bash panel/install-panel.sh
+```
+
+面板功能：隧道状态与当前节点/出口 IP、五合一协议状态与端口、节点列表（国家/ISP/延迟筛选、测试/连接/断开）、收藏与积累库、出口切换、落地国家设置、CDN 优选设置、缺组件一键安装。
+
+面板账号密码只存哈希，第一次安装时生成强密码并只打印一次；登录失败 5 次锁定 30 分钟，会话超时自动失效。
+
+## 卸载
+
+能安装就必须有完整的卸载命令。`uninstall.sh` 和 `install.sh` 对应，覆盖安装脚本与面板装过的所有东西，删完逐项核实并打印清单：
+
+```bash
+bash uninstall.sh --dry-run   # 先看一遍会删什么，不动真格
+bash uninstall.sh             # 交互式，每一步先确认
+bash uninstall.sh --yes       # 不交互确认
+bash uninstall.sh --purge     # 同时删数据（节点积累库、配置、凭证）；默认保留
+bash uninstall.sh --remove-singbox  # 用 sing-box-yg 自带卸载删掉整个 sing-box；默认只恢复原配置
+bash uninstall.sh --remove-cert     # 删 Let's Encrypt 证书；默认保留
+```
+
+卸载不动 Komari agent、TcpQuality 探针、fail2ban、系统配置、SSH 配置；Let's Encrypt 证书默认保留。
+
 ## 用法
 
 ```bash
@@ -129,4 +156,4 @@ GPL-3.0（与 sing-box-yg 一致）。
 
 ## 路线图
 
-见 [DESIGN.md](DESIGN.md)。v0.1 是命令行版；v0.2 加按 ISP 挑节点和 IP 积累；v0.3 加 SoftEther 直连、冷备池、自动刷新、网页面板。
+见 [DESIGN.md](DESIGN.md)。v0.1 是命令行版；v0.2 加按 ISP 挑节点和 IP 积累；网页面板与完整卸载已随 v0.2 一起交付；v0.3 加 SoftEther 直连、冷备池、自动刷新。
