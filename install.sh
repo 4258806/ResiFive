@@ -31,7 +31,21 @@ RESIFIVE_DIR="/opt/resifive"
 RF_BIN="/usr/local/bin/rf"
 
 YES=0
-[ "${1:-}" = "--yes" ] && YES=1
+ONLY=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --yes) YES=1 ;;
+        --only) ONLY="${2:-}"; shift ;;
+        *) echo "未知参数: $1"; exit 1 ;;
+    esac
+    shift
+done
+# --only 只装一个组件(面板一键安装用):openvpn/softether/singbox。
+# 不带 --only 时走原来的全量安装,行为不变。
+case "$ONLY" in
+    ""|openvpn|softether|singbox) ;;
+    *) echo "--only 只认 openvpn/softether/singbox"; exit 1 ;;
+esac
 
 # ------------------------------------------------------------------
 # 前置检查
@@ -63,16 +77,19 @@ esac
 # ------------------------------------------------------------------
 # 基础依赖(两个系统一样,都用 apt)
 # ------------------------------------------------------------------
+step_base_deps() {
 echo "[1/5] 安装基础依赖(openvpn/curl/jq/python3/openssl)…"
 apt-get update -qq || true
 DEPS="openvpn curl jq python3 python3-venv openssl iproute2 iptables \
       ca-certificates wget unzip procps psmisc dnsutils iputils-ping"
 # shellcheck disable=SC2086
 apt-get install -y $DEPS || apt-get install -y --fix-missing $DEPS
+}
 
 # ------------------------------------------------------------------
 # SoftEther 客户端:Ubuntu 走 apt,Debian 走源码编译(仓库里没有这个包)
 # ------------------------------------------------------------------
+step_softether() {
 echo "[2/5] 安装 SoftEther VPN 客户端(全球库 SSL-VPN 节点用)…"
 if command -v vpnclient >/dev/null 2>&1 || [ -x "${SOFTETHER_DIR}/vpnclient" ]; then
     echo "  SoftEther 客户端已装,跳过"
@@ -120,10 +137,12 @@ EOF
         echo "  SoftEther 客户端已装好并启动"
     fi
 fi
+}
 
 # ------------------------------------------------------------------
 # sing-box:调勇哥的 sing-box-yg 安装器(永远拉 GitHub 主分支最新版)
 # ------------------------------------------------------------------
+step_singbox() {
 echo "[3/5] 安装 sing-box(勇哥五合一)…"
 if command -v sb >/dev/null 2>&1; then
     echo "  sb 已装,跳过安装;想更新在菜单里选 7(脚本)/8(内核)"
@@ -141,10 +160,12 @@ else
         bash <(curl -Ls "$SB_YG_INSTALLER")
     fi
 fi
+}
 
 # ------------------------------------------------------------------
 # ResiFive 本体:rf.py + singbox.py 装到 /opt/resifive,命令链到 rf
 # ------------------------------------------------------------------
+step_resifive() {
 echo "[4/5] 安装 ResiFive 命令行工具…"
 # 脚本同目录下的 rf.py / singbox.py 一起拷过去(仓库里就是这两个文件)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -157,10 +178,12 @@ fi
 chmod +x "$RESIFIVE_DIR/rf.py" "$RESIFIVE_DIR/singbox.py"
 ln -sf "$RESIFIVE_DIR/rf.py" "$RF_BIN"
 echo "  已装好,命令: rf"
+}
 
 # ------------------------------------------------------------------
 # 收尾检查
 # ------------------------------------------------------------------
+step_check() {
 echo "[5/5] 检查…"
 for c in openvpn python3 rf; do
     if command -v "$c" >/dev/null 2>&1; then
@@ -174,6 +197,23 @@ if [ -x "${SOFTETHER_DIR}/vpnclient" ] || command -v vpnclient >/dev/null 2>&1; 
 else
     echo "  vpnclient: 缺失(全球库 SSL-VPN 用不了,OpenVPN 节点不受影响)"
 fi
+}
+
+# --only 只装一个组件就退出(面板一键安装用);否则走全量安装。
+if [ -n "$ONLY" ]; then
+    case "$ONLY" in
+        openvpn) step_base_deps ;;
+        softether) step_softether ;;
+        singbox) step_singbox ;;
+    esac
+    echo "已装好 $ONLY"
+    exit 0
+fi
+step_base_deps
+step_softether
+step_singbox
+step_resifive
+step_check
 
 echo
 echo "装完了,下一步:"
