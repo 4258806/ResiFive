@@ -250,14 +250,18 @@ def ovpn_remote(ovpn_text):
 def export_ovpn(server, path):
     """导出节点的 .ovpn 配置文件。VPNGate 配置有的带裸的
     auth-user-pass(要交互输账号),这里自动补一个凭证文件,
-    账号密码都是 vpn(VPNGate 公开文档的默认值),免得连线时卡住。"""
+    账号密码都是 vpn(VPNGate 公开文档的默认值),免得连线时卡住。
+    注意:VPNGate 的配置里这行常是注释掉的(#auth-user-pass),
+    不处理它 openvpn 就不发账号,服务端会直接回 AUTH_FAILED
+    (2026-12-11 实测:KDDI、NTT 两个节点都因此连不上)。"""
     raw = base64.b64decode(server["OpenVPN_ConfigData_Base64"])
     text = raw.decode("utf-8", "replace")
     lines = text.splitlines()
     fixed = []
     need_auth = False
     for line in lines:
-        if line.strip() == "auth-user-pass":
+        stripped = line.strip()
+        if stripped in ("auth-user-pass", "#auth-user-pass"):
             need_auth = True
             fixed.append("auth-user-pass " + os.path.join(
                 os.path.dirname(os.path.abspath(path)), "vpn-auth.txt"))
