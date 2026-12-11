@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-rf.py - ResiFive 命令行工具 (v0.2)
+rf.py - ResiFive 命令行工具 (v0.2.9)
 ResiFive = VPNGate 免费住宅 IP 节点管理 + sing-box 五合一协议
 (VLESS Reality / VMess WS / Hysteria2 / TUIC / AnyTLS)。
 
@@ -19,7 +19,90 @@ ResiFive = VPNGate 免费住宅 IP 节点管理 + sing-box 五合一协议
   rf fav <IP>                                   # 收藏一个已测过的节点
   rf unfav <IP>                                 # 取消收藏
   rf favs                                       # 列出已积累的节点(收藏优先)
+  rf ports sync                                 # 同步五合一脚本改好的端口
+  rf subfix                                     # 只重写订阅链接
   rf selftest                                   # 离线自测(不联网)
+
+v0.2.9 新增:
+  VLESS 改 Reality 为标准 TLS(LE 证书):Reality 与 Xray
+  不兼容——sing-box 客户端能通(HTTP 302),Xray 一律
+  "processed invalid connection"。改回 TLS 后实测
+  sing-box 客户端经 VLESS+TLS 访 google 通(HTTP 302)。
+  TUIC 的 ALPN 修复(v0.2.8)已确认:用户 21:00 实测
+  TUIC 210ms 通。
+
+v0.2.8 新增:
+  修 TUIC 不通:TUIC 的 TLS 里缺 ALPN,客户端 QUIC 握手
+  谈不拢、一个包都到不了服务端。对比 3T(能通)的配置发现
+  3T 的 TUIC 有 alpn ["h3"],rn-sjc 的没有。补上 alpn h3。
+  (Hy2 不用显式写也能通,只有 TUIC 要。)
+
+v0.2.7 新增:
+  VLESS Reality 真通了:握手目标改成 google.com 的 IP
+  (142.251.156.119),不走 DNS;SNI 仍是 www.google.com。
+  根因:这台机上 Go 的解析器连正确域名也解析不出,
+  Reality 握手是服务端自己拨号,必须自己解析,所以一直失败;
+  出站能连是因为客户端先解析好 IP 再发过来。
+  实测 sing-box 当客户端经 Reality 访 google 通(HTTP 302)。
+
+v0.2.6 新增:
+  修 VLESS Reality 仍不通的真凶:handshake.server 里写了
+  "www.google.com:443"(带端口),sing-box 拿整个串当主机名去
+  解析,自然 NXDOMAIN。之前误判成 Go 解析器坏了 / 微软域名
+  问题,其实是配置写法错了。server 只填主机名
+  (www.google.com),端口另有 server_port 字段。
+
+v0.2.5 新增:
+  订阅 URL 永不被五合一脚本污染:订阅地址实际 serving 的是
+  /root/websbox/<uuid>/jhsub.txt,它是个指向 /etc/s-box/jhsub.txt
+  的软链;五合一脚本每次运行都会把那个文件写坏(空地址/null)。
+  改成软链指到 ResiFive 自己的 subscription.txt(脚本碰不到),
+  `rf subfix`/`rf ports sync`/`rf singbox --apply` 都会同步写
+  两份。实测:往 /etc/s-box/jhsub.txt 写坏链接后 URL 仍出 5 条正确链接。
+
+v0.2.4 新增:
+  修 3 个节点仍不通(v0.2.3 之后用户重测还是 2 个):
+  (1)VLESS Reality 的 DNS:www.microsoft.com 在 sing-box 的 Go
+  解析器里持续报 NXDOMAIN(系统 dig 正常,google.com 能解析能连),
+  握手目标改成 www.google.com。
+  (2)自签证书走不通:即使带 SAN、改成叶子证书,自签也不在任何
+  信任库里,客户端必须跳过校验才能连;v2rayN 没把 allowInsecure
+  传给 AnyTLS。Hy2/TUIC/AnyTLS 改用面板域名的 Let's Encrypt
+  证书(公开可信,客户端正常校验就能连),SNI 用 rn-vpn.xyg.kdns.fr。
+  LE 证书 2027-03-10 到期,续期 cron 已删,到期前要接续期;过期
+  或缺失时自动退回自签证书。
+
+v0.2.3 新增:
+  修 3 个节点不通(2026-12-11 晚实测只通 VMess/Hy2):
+  (1)VLESS Reality 公钥错配:public.key 文件是另一次
+  `sing-box generate reality-keypair` 的产物,跟 credentials.json
+  里的私钥对不上。订阅链接的 pbk 改成从私钥现推(纯 Python
+  X25519,RFC 7748),不再读 public.key 文件。
+  (2)自签证书无 SAN 且是 CA:TRUE,Go 的 x509 直接拒掉
+  (AnyTLS/TUIC 报错 "certificate is not standards compliant")。
+  证书改成叶子证书(CA:FALSE),SAN 带 DNS:resifive + 服务器 IP。
+  旧证书已备份,删掉后由 `rf singbox --apply` 重建。
+  另:Reality 握手目标 www.microsoft.com 在 sing-box 里曾报
+  NXDOMAIN(系统 dig 正常),待用户重测确认是否仍有问题。
+
+v0.2.2 新增:
+  端口自由更换:五合一脚本改端口只写它自己的 sb10/sb11.json,跑着的
+  sing-box 用 ResiFive 的 sb.json,两边不同步,改了等于没改,订阅
+  链接还会被脚本的生成器写坏。新增 `rf ports sync`:从 sb11/sb10.json
+  读新端口,写进 ports.json 覆盖,重载配置、重启 sing-box 并按 live
+  配置重写订阅链接。`rf subfix` 只重写链接。`rf singbox --apply`
+  后也会自动重写链接。端口覆盖文件在状态目录 ports.json,缺文件
+  时用冻结默认值,五口冲突时自动恢复默认。
+
+v0.2.1 新增:
+  策略路由隔离管理流量(修 2026-12-11 面板连隧道后 SSH/面板全断):
+  openvpn 加 --route-nopull --route-noexec,完全不碰路由表,主默认
+  路由全程不动;openvpn 起后、tun0 出现后再建策略路由(table 100,
+  fwmark 0x1),隧道 SOCKS5 代理改用 nobody 身份跑,只有它的出站
+  流量走 tun0,其余一切(SSH、面板、Komari agent、openvpn 本身)
+  走主路由。disconnect 无论状态文件在不在都清掉策略路由残留。
+  旧的 keep_ssh_route(只保 SSH_CLIENT 一个 IP,面板触发时为空)
+  已删掉,不留"已保护"的假印象。
 
 v0.2 新增:
   按 ISP 挑节点:VPNGate CSV 里没有 ISP 字段,改走 ip-api.com 免费
@@ -588,8 +671,10 @@ def record_node(server, measure_result=None, isp_info=None):
 # 隧道 SOCKS5 代理(标准库实现,极简版)
 # ------------------------------------------------------------------
 # 用途:rf connect 连上 VPNGate 隧道后,在本地起一个 SOCKS5 代理,
-# 监听 PORTS["tunnel_socks"]。sing-box 五合一的 outbound 走这个代理,
-# 代理的出站流量自然走隧道(隧道是默认路由),出口就是 VPNGate 节点。
+# 监听 PORTS["tunnel_socks"]。sing-box 五合一的 outbound 走这个代理。
+# v0.2.1 起代理以 nobody 身份跑,它的出站流量由策略路由打 fwmark 0x1
+# 走 tun0(见 setup_policy_route),出口就是 VPNGate 节点;主默认路由
+# 全程不动,管理流量(SSH、面板、Komari agent)不受影响。
 # v0.2 只做无认证 CONNECT(TCP),够 sing-box 出站用;UDP associate、
 # 账号密码认证是 v0.3 的事,不要在这里假装已经支持。
 # 注意:这个代理只监听 127.0.0.1(本机),不对外暴露,跟 AimiliVPN
@@ -786,40 +871,99 @@ def which(cmd):
 
 
 # ------------------------------------------------------------------
+# 策略路由(v0.2.1):只让隧道代理流量走 tun0,管理流量走主路由。
+# ------------------------------------------------------------------
+# 背景:2026-12-11 面板 /api/connect 连上节点后 SSH 和面板全断,
+# 只能去 RackNerd 控制台重启。病因是 openvpn 按 VPNGate 配置执行
+# redirect-gateway,把默认路由切进隧道,管理流量回程走隧道死亡。
+# 旧的 keep_ssh_route 只给 SSH_CLIENT 一个 IP 留 /32 直连路由,
+# 面板触发时 SSH_CLIENT 为空,等于没保护——已删掉。
+#
+# 新做法(顺序不能反):
+#   1. openvpn 加 --route-nopull --route-noexec,完全不碰路由表,
+#      主默认路由全程不动,管理流量结构上就不可能断;
+#   2. openvpn 起后、确认 tun0 存在,再建策略路由:
+#        ip route add default dev tun0 table 100
+#        ip rule add fwmark 0x1 lookup 100 priority 100
+#        iptables -t mangle -A OUTPUT -m owner --uid-owner nobody \
+#            -j MARK --set-mark 0x1
+#   3. 隧道 SOCKS5 代理以 nobody 身份跑(Popen 的 user="nobody"),
+#      只有它的出站流量被打 mark 走 tun0;其余一切(SSH、面板、
+#      Komari agent、openvpn 本身)走主路由表。
+#   4. disconnect 无论状态文件在不在,都清掉策略路由残留。
+# 新增/删除都要幂等:建之前先清残留,删时忽略不存在的报错。
+ROUTE_TABLE = 100
+ROUTE_FWMARK = "0x1"
+PROXY_UID = "nobody"
+
+
+def _run_quiet(argv):
+    """跑一条系统命令,忽略一切错误,返回码只供调用方参考。
+    策略路由的建/清都走这里,删不存在的规则不报错。"""
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+        return r.returncode
+    except Exception:
+        return -1
+
+
+def cleanup_policy_route():
+    """清掉策略路由的全部残留(幂等)。
+    断开、连接失败、重连前都要调,保证不留脏规则。"""
+    _run_quiet(["ip", "rule", "del", "fwmark", ROUTE_FWMARK,
+                "lookup", str(ROUTE_TABLE), "priority", "100"])
+    _run_quiet(["iptables", "-t", "mangle", "-D", "OUTPUT",
+                "-m", "owner", "--uid-owner", PROXY_UID,
+                "-j", "MARK", "--set-mark", ROUTE_FWMARK])
+    _run_quiet(["ip", "route", "flush", "table", str(ROUTE_TABLE)])
+
+
+def setup_policy_route():
+    """建策略路由(幂等:先清残留再加)。
+    前提:tun0 已存在(由调用方在 openvpn 起后确认)。
+    三条都加上才算成功,任一失败返回 False,调用方应断开收尾。"""
+    cleanup_policy_route()
+    ok = True
+    if _run_quiet(["ip", "route", "add", "default", "dev", "tun0",
+                   "table", str(ROUTE_TABLE)]) != 0:
+        ok = False
+    if _run_quiet(["ip", "rule", "add", "fwmark", ROUTE_FWMARK,
+                   "lookup", str(ROUTE_TABLE), "priority", "100"]) != 0:
+        ok = False
+    if _run_quiet(["iptables", "-t", "mangle", "-A", "OUTPUT",
+                   "-m", "owner", "--uid-owner", PROXY_UID,
+                   "-j", "MARK", "--set-mark", ROUTE_FWMARK]) != 0:
+        ok = False
+    return ok
+
+
+def wait_tun0(timeout=15):
+    """等 tun0 出现,出现返回 True,超时返回 False。"""
+    for _ in range(int(timeout * 2)):
+        try:
+            r = subprocess.run(["ip", "link", "show", "tun0"],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and "tun0" in r.stdout:
+                return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def policy_route_active():
+    """策略路由是否在位(只看 fwmark 规则在不在)。"""
+    try:
+        r = subprocess.run(["ip", "rule", "show"],
+                           capture_output=True, text=True, timeout=5)
+        return f"fwmark {ROUTE_FWMARK} lookup {ROUTE_TABLE}" in r.stdout
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------------
 # OpenVPN 隧道管理
 # ------------------------------------------------------------------
-
-def default_gateway():
-    """当前默认网关 (IP, 接口),取不到返回 (None, None)。
-    连隧道前记下来,万一要给管理流量留直连路由时用。"""
-    try:
-        r = subprocess.run(["ip", "route", "show", "default"],
-                           capture_output=True, text=True, timeout=5)
-        for line in r.stdout.splitlines():
-            parts = line.split()
-            if "via" in parts and "dev" in parts:
-                return parts[parts.index("via") + 1], \
-                    parts[parts.index("dev") + 1]
-    except Exception:
-        pass
-    return None, None
-
-
-def keep_ssh_route(gw, iface):
-    """尽量保住当前 SSH 管理连接:OpenVPN 连上后默认路由会切走,
-    回程改走隧道会把正在用的 SSH 顶掉。这里给 SSH 客户端 IP
-    加一条走原网关的直连路由(尽力而为,失败只警告,不中断连线)。
-    v0.3 会改成策略路由(只让代理流量走隧道,管理流量直连)。"""
-    ssh_client = os.environ.get("SSH_CLIENT", "").split()
-    if not ssh_client or not gw or not iface:
-        return
-    ip = ssh_client[0]
-    try:
-        subprocess.run(["ip", "route", "replace", f"{ip}/32", "via", gw,
-                        "dev", iface], capture_output=True, timeout=5)
-        print(f"已给管理连接 {ip} 留直连路由(经原网关 {gw})")
-    except Exception as e:
-        print(f"警告:留直连路由失败({e}),SSH 可能会断,隧道本身不受影响")
 
 
 def cmd_connect(args):
@@ -868,7 +1012,8 @@ def cmd_connect(args):
           f"({server['CountryLong']},实测延迟 {best['latency_ms']:.0f}ms"
           f"({best['latency_src']}),ISP {isp_label(info)})")
     if not args.yes:
-        print("注意:连上后本机默认路由会切到隧道,管理流量已尽量留直连路由。")
+        print("注意:连线用策略路由隔离,主默认路由不动,SSH/面板不受影响;")
+        print("只有隧道代理(nobody)的流量走 tun0,出口是节点 IP。")
         ans = input("继续连线? [y/N] ").strip().lower()
         if ans not in ("y", "yes"):
             print("已取消")
@@ -876,10 +1021,12 @@ def cmd_connect(args):
     sd = state_dir()
     ovpn_path = os.path.join(sd, OVPN_FILE)
     export_ovpn(server, ovpn_path)
-    gw, iface = default_gateway()
     pid_file = os.path.join(sd, "openvpn.pid")
     log_file = os.path.join(sd, OPENVPN_LOG)
+    # --route-nopull --route-noexec:VPNGate 配置里的 redirect-gateway
+    # 会切走默认路由,这里直接压住,openvpn 完全不碰路由表。
     r = subprocess.run([ovpn_bin, "--config", ovpn_path, "--daemon",
+                        "--route-nopull", "--route-noexec",
                         "--writepid", pid_file, "--log", log_file],
                        capture_output=True, text=True, timeout=15)
     if r.returncode != 0:
@@ -895,19 +1042,33 @@ def cmd_connect(args):
     if not pid_alive(ovpn_pid):
         print("openvpn 起来后又退出了,看日志:", log_file)
         return 1
-    keep_ssh_route(gw, iface)
-    # 起隧道 SOCKS5 代理(子进程,跟随隧道同生死)
+    # 策略路由:必须先确认 tun0 存在再建,顺序不能反
+    if not wait_tun0():
+        print("openvpn 在跑但 tun0 一直没出现,断开收尾,看日志:", log_file)
+        kill_pid(ovpn_pid, "openvpn")
+        return 1
+    if not setup_policy_route():
+        print("策略路由建失败(缺 ip/iptables 权限?),已断开 openvpn,没留脏规则")
+        kill_pid(ovpn_pid, "openvpn")
+        cleanup_policy_route()
+        return 1
+    print("策略路由已建:只有隧道代理(nobody)走 tun0,"
+          "SSH/面板/Komari 走主路由,主默认路由不动")
+    # 起隧道 SOCKS5 代理(子进程,跟随隧道同生死;以 nobody 身份跑,
+    # 它的出站流量才会被策略路由打 mark 走 tun0。日志文件由父进程
+    # root 打开传入,不受 nobody 身份影响;只绑 127.0.0.1 非特权端口)
     proxy_log = open(os.path.join(sd, PROXY_LOG), "ab")
     proxy = subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "_proxy",
          "--port", str(PORTS["tunnel_socks"])],
         stdout=proxy_log, stderr=subprocess.STDOUT,
-        start_new_session=True)
+        start_new_session=True, user=PROXY_UID)
     time.sleep(1)
     if proxy.poll() is not None:
         print("隧道 SOCKS5 代理启动失败,看日志:",
               os.path.join(sd, PROXY_LOG))
         kill_pid(ovpn_pid, "openvpn")
+        cleanup_policy_route()
         return 1
     save_state({
         "node": {"ip": server["IP"], "hostname": server["HostName"],
@@ -917,6 +1078,7 @@ def cmd_connect(args):
         "openvpn_pid": ovpn_pid,
         "proxy_pid": proxy.pid,
         "proxy_port": PORTS["tunnel_socks"],
+        "policy_route": True,  # v0.2.1:策略路由已建(table 100, fwmark 0x1)
         "connected_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "ovpn": ovpn_path,
     })
@@ -950,22 +1112,28 @@ def cmd_status(args):
             print("隧道接口:", r.stdout.strip())
     except Exception:
         pass
+    print("策略路由:", "已建(fwmark 0x1 -> table 100,只有代理走 tun0)"
+          if policy_route_active() else "未建")
     if not ovpn_ok and not proxy_ok:
         print("提示:隧道和代理都停了,状态文件是旧的,rf disconnect 可清理")
     return 0
 
 
 def cmd_disconnect(args):
-    """断开隧道:停 openvpn、停 SOCKS5 代理、清状态文件。"""
+    """断开隧道:停 openvpn、停 SOCKS5 代理、清状态文件、
+    清策略路由残留。无论状态文件在不在,都尽力清策略路由,
+    免得上次异常退出留下的脏规则把下次连线坑了。"""
+    cleanup_policy_route()
     st = load_state()
     if not st:
-        print("本来就没连着,没什么可断的")
+        print("本来就没连着,策略路由残留已清,没什么可断的")
         return 0
     ok1 = kill_pid(st.get("openvpn_pid"), "openvpn")
     ok2 = kill_pid(st.get("proxy_pid"), "SOCKS5 代理")
     clear_state()
-    print("已断开" + ("(进程均已停)" if ok1 and ok2 else
-                     "(有个进程没停干净,看一眼 ps)"))
+    cleanup_policy_route()
+    print("已断开" + ("(进程均已停,策略路由已清)" if ok1 and ok2 else
+                     "(有个进程没停干净,看一眼 ps;策略路由已清)"))
     return 0
 
 
@@ -1333,6 +1501,242 @@ def cmd_pick(args):
     return 0
 
 
+# ------------------------------------------------------------------
+# 订阅链接:从 live 的 /etc/s-box/sb.json 生成正确链接,覆盖五合一脚本
+# 生成器写坏的 jhsub.txt(空地址/null/错凭证)。五合一脚本每次改端口
+# 都会重写 jhsub.txt,所以改完端口要跑 `rf ports sync` 同步并重写链接。
+# ------------------------------------------------------------------
+SBOX_DIR = "/etc/s-box"
+SBOX_CONF = "/etc/s-box/sb.json"
+
+
+def _server_ip(sbox_dir=SBOX_DIR):
+    for name in ("server_ip.log", "server_ipcl.log"):
+        try:
+            with open(os.path.join(sbox_dir, name)) as f:
+                ip = f.read().strip()
+            if ip:
+                return ip
+        except OSError:
+            continue
+    return ""
+
+
+def _x25519_public_key(private_b64url):
+    """纯 Python X25519(RFC 7748):从 Reality 私钥推公钥。
+    public.key 文件是 `sing-box generate reality-keypair` 另一次运行的
+    产物,跟 credentials.json 里的私钥对不上(2026-12-11 实测错配,
+    导致 VLESS Reality 握手失败);订阅链接的 pbk 必须从私钥现推,
+    不能读那个文件。返回 base64url(无填充)公钥,推不出返回 ''。"""
+    import base64
+    p = 2 ** 255 - 19
+    a24 = 121665
+    try:
+        k = bytearray(base64.urlsafe_b64decode(private_b64url + "=="))
+        if len(k) != 32:
+            return ""
+    except Exception:
+        return ""
+    k[0] &= 248
+    k[31] &= 127
+    k[31] |= 64
+    u = 9
+    x1, x2, z2, x3, z3 = u, 1, 0, u, 1
+    swap = 0
+    k_int = int.from_bytes(k, "little")
+    for t in range(254, -1, -1):
+        bit = (k_int >> t) & 1
+        swap ^= bit
+        if swap:
+            x2, x3 = x3, x2
+            z2, z3 = z3, z2
+        swap = bit
+        a = (x2 + z2) % p
+        aa = a * a % p
+        b = (x2 - z2) % p
+        bb = b * b % p
+        e = (aa - bb) % p
+        c = (x3 + z3) % p
+        d = (x3 - z3) % p
+        da = d * a % p
+        cb = c * b % p
+        x3 = (da + cb) ** 2 % p
+        z3 = x1 * (da - cb) ** 2 % p
+        x2 = aa * bb % p
+        z2 = e * (aa + a24 * e) % p
+    if swap:
+        x2, x3 = x3, x2
+        z2, z3 = z3, z2
+    pub = (x2 * pow(z2, p - 2, p) % p).to_bytes(32, "little")
+    return base64.urlsafe_b64encode(pub).decode().rstrip("=")
+
+
+def gen_subscription_links(sb_path=SBOX_CONF, out_dir=SBOX_DIR):
+    """读 live sb.json,生成 5 条正确订阅链接,写 jhsub.txt 与各协议文件。
+    返回 (links, error):成功时 error 为 None。"""
+    import base64
+    try:
+        with open(sb_path) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, f"读 {sb_path} 失败: {e}"
+    ip = _server_ip(out_dir)
+    if not ip:
+        return None, "拿不到服务器 IP(server_ip.log 为空)"
+    by_type = {}
+    for ib in cfg.get("inbounds", []):
+        by_type[ib.get("type")] = ib
+    links = []
+    vl = by_type.get("vless")
+    if vl:
+        u = vl["users"][0]
+        tls = vl.get("tls", {})
+        real = tls.get("reality", {})
+        sni = tls.get("server_name", "rn-vpn.xyg.kdns.fr")
+        if real.get("enabled"):
+            sid = (real.get("short_id") or [""])[0]
+            # pbk 必须从私钥现推,public.key 文件是另一副密钥的公钥(已错配)
+            pubkey = _x25519_public_key(real.get("private_key", ""))
+            if not pubkey:
+                try:
+                    with open(os.path.join(out_dir, "public.key")) as f:
+                        pubkey = f.read().strip()
+                except OSError:
+                    pubkey = ""
+            links.append(
+                f"vless://{u['uuid']}@{ip}:{vl['listen_port']}?encryption=none"
+                f"&flow=xtls-rprx-vision&security=reality&sni={sni}&fp=chrome"
+                f"&pbk={pubkey}&sid={sid}&type=tcp&headerType=none#vl-reality-rn-sjc")
+        else:
+            # 标准 TLS(LE 证书):v0.2.9 起 VLESS 默认走 TLS,
+            # Reality 与 Xray 不兼容,见 singbox.py 的注释。
+            links.append(
+                f"vless://{u['uuid']}@{ip}:{vl['listen_port']}?encryption=none"
+                f"&flow=xtls-rprx-vision&security=tls&sni={sni}&fp=chrome"
+                f"&type=tcp&headerType=none#vl-tls-rn-sjc")
+    vm = by_type.get("vmess")
+    if vm:
+        u = vm["users"][0]
+        path = vm.get("transport", {}).get("path", "/resifive")
+        obj = {"v": "2", "ps": "vm-ws-rn-sjc", "add": ip,
+               "port": str(vm["listen_port"]), "id": u["uuid"], "aid": "0",
+               "net": "ws", "type": "none", "host": "",
+               "path": path, "tls": ""}
+        links.append("vmess://" + base64.b64encode(
+            json.dumps(obj, separators=(",", ":")).encode()).decode())
+    # TLS 的 SNI 与是否跳过校验,取决于服务端用的哪张证书:
+    # LE 证书(公开可信):SNI 用域名 rn-vpn.xyg.kdns.fr,不用跳过校验;
+    # 自签证书:SNI 用 IP,尽量跳过校验(但 v2rayN 未必把参数传给 AnyTLS)。
+    def _tls_sni(ib):
+        crt = (ib.get("tls", {}) or {}).get("certificate_path", "")
+        if "rn-vpn.xyg.kdns.fr" in crt:
+            return "rn-vpn.xyg.kdns.fr", False
+        return ip, True
+    hy = by_type.get("hysteria2")
+    if hy:
+        sni, insecure = _tls_sni(hy)
+        links.append(
+            f"hysteria2://{hy['users'][0]['password']}@{ip}:{hy['listen_port']}"
+            f"?security=tls&alpn=h3&insecure={1 if insecure else 0}"
+            f"&sni={sni}#hy2-rn-sjc")
+    tu = by_type.get("tuic")
+    if tu:
+        u = tu["users"][0]
+        sni, insecure = _tls_sni(tu)
+        links.append(
+            f"tuic://{u['uuid']}:{u['password']}@{ip}:{tu['listen_port']}"
+            f"?congestion_control=bbr&udp_relay_mode=native&alpn=h3"
+            f"&sni={sni}&allow_insecure={1 if insecure else 0}#tu5-rn-sjc")
+    an = by_type.get("anytls")
+    if an:
+        sni, insecure = _tls_sni(an)
+        links.append(
+            f"anytls://{an['users'][0]['password']}@{ip}:{an['listen_port']}"
+            f"?allow_insecure={1 if insecure else 0}&sni={sni}#anytls-rn-sjc")
+    if len(links) != 5:
+        return None, f"只拼出 {len(links)}/5 条,sb.json 里入站不全"
+    files = {"jhsub.txt": links,
+             "vl_reality.txt": links[0:1], "vm_ws_tls.txt": links[1:2],
+             "hy2.txt": links[2:3], "tuic5.txt": links[3:4],
+             "an.txt": links[4:5]}
+    try:
+        for name, ls in files.items():
+            with open(os.path.join(out_dir, name), "w") as f:
+                f.write("\n".join(ls) + "\n")
+    except OSError as e:
+        return None, f"写订阅文件失败: {e}"
+    # 订阅 URL 实际 serving 的是 /root/websbox/<uuid>/jhsub.txt,
+    # 它是个指向 /etc/s-box/jhsub.txt 的软链;五合一脚本每次运行都会
+    # 把 /etc/s-box/jhsub.txt 写坏。把软链改指到 ResiFive 自己的
+    # subscription.txt(脚本碰不到),这里顺手也写一份,URL 永不被污染。
+    try:
+        sub_path = os.path.join(state_dir(), "subscription.txt")
+        with open(sub_path, "w") as f:
+            f.write("\n".join(links) + "\n")
+    except OSError:
+        pass
+    return links, None
+
+
+def cmd_subfix(args):
+    """只重写订阅链接(从 live sb.json 生成),不碰配置与服务。
+    五合一脚本改端口后链接被写坏时,跑它修复。"""
+    links, err = gen_subscription_links()
+    if err:
+        print(f"订阅链接生成失败: {err}")
+        return 1
+    print(f"订阅链接已重写: {len(links)} 条,地址与凭证均按 live 配置生成")
+    return 0
+
+
+def cmd_ports(args):
+    """ports sync:把五合一脚本改好的端口(sb11/sb10.json)同步进 ResiFive,
+    再重载配置、重启 sing-box 并重写订阅链接。用法: rf ports sync。"""
+    if getattr(args, "ports_action", None) != "sync":
+        print("用法: rf ports sync")
+        print("  先在五合一脚本里改好端口,再跑它同步生效并重写订阅链接。")
+        return 2
+    ports = {}
+    src = None
+    for p in ("/etc/s-box/sb11.json", "/etc/s-box/sb10.json"):
+        try:
+            with open(p) as f:
+                c = json.load(f)
+            m = {}
+            for ib in c.get("inbounds", []):
+                m[ib.get("type")] = ib.get("listen_port")
+            if len(m) >= 5 and all(m.get(t) for t in
+                    ("vless", "vmess", "hysteria2", "tuic", "anytls")):
+                ports = m
+                src = p
+                break
+        except (OSError, ValueError):
+            continue
+    if not ports:
+        print("没在 /etc/s-box/sb11.json 或 sb10.json 里找到 5 个入站端口;"
+              "先在五合一脚本里改好端口再跑 rf ports sync")
+        return 1
+    override = {"vless_reality": ports["vless"], "vmess_ws": ports["vmess"],
+                "hysteria2": ports["hysteria2"], "tuic": ports["tuic"],
+                "anytls": ports["anytls"]}
+    opath = os.path.join(state_dir(), "ports.json")
+    with open(opath, "w") as f:
+        json.dump(override, f, indent=2)
+    print(f"端口已从 {src} 同步: VLESS {override['vless_reality']}, "
+          f"VMess {override['vmess_ws']}, Hy2 {override['hysteria2']}, "
+          f"TUIC {override['tuic']}, AnyTLS {override['anytls']}")
+    ns = argparse.Namespace(out=None, apply=True, exit=None)
+    rc = cmd_singbox(ns)
+    if rc != 0:
+        return rc
+    links, err = gen_subscription_links()
+    if err:
+        print(f"配置已生效,但订阅链接生成失败: {err}")
+        return 1
+    print(f"订阅链接已重写: {len(links)} 条,刷新订阅即可拿到 5 个节点")
+    return 0
+
+
 def cmd_singbox(args):
     """生成 sing-box 五合一配置,见 singbox.py。
     出口模式默认读 config.json(由 rf exit 切换),--exit 可临时覆盖。
@@ -1383,6 +1787,13 @@ def cmd_singbox(args):
         else:
             print(f"已写入 {target},但重启 sing-box 失败:"
                   f"{r.stderr.strip() or 'sing-box 服务不存在?'}")
+            return 1
+        # 配置生效后顺手重写订阅链接,免得五合一脚本的坏链接还挂在订阅上
+        links, err = gen_subscription_links()
+        if err:
+            print(f"订阅链接重写失败: {err}")
+        else:
+            print(f"订阅链接已重写: {len(links)} 条")
     return 0
 
 
@@ -1681,6 +2092,11 @@ def build_parser():
     p.add_argument("--exit", default=None, choices=["tunnel", "direct"],
                    help="临时覆盖出口模式(默认读 config.json)")
 
+    p = sub.add_parser("ports", help="同步五合一脚本改好的端口并生效")
+    p.add_argument("ports_action", nargs="?", default=None,
+                   help="sync: 从 sb11/sb10.json 读端口,同步并重载、重写订阅链接")
+    sub.add_parser("subfix", help="只重写订阅链接(从 live 配置生成,不碰服务)")
+
     p = sub.add_parser("exit", help="查看/切换出口模式: tunnel 住宅 IP / direct VPS 直连")
     p.add_argument("mode", nargs="?", default=None,
                    help="tunnel 或 direct,不填只查看当前模式")
@@ -1721,6 +2137,10 @@ def main():
         return cmd_disconnect(args)
     if args.cmd == "singbox":
         return cmd_singbox(args)
+    if args.cmd == "ports":
+        return cmd_ports(args)
+    if args.cmd == "subfix":
+        return cmd_subfix(args)
     if args.cmd == "exit":
         return cmd_exit(args)
     if args.cmd == "cdn":
