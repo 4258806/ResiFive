@@ -63,7 +63,7 @@ rf list --saved          # 只看已积累的节点（不联网）
 rf test --country JP --top 5        # 本机 ping + 端口探测，看真实延迟和 ISP
 rf pick --country JP --out node.ovpn  # 按实测挑最优，默认只挑住宅 ISP
 rf pick --any            # 任何 ISP 都要（包括机房 IP）
-rf connect --yes         # 连上最快节点（需 root，会改默认路由）
+rf connect --yes         # 连上最快节点（需 root；v0.2.1 起主默认路由不动，只有隧道代理走 tun0）
 rf status                # 当前隧道与节点
 rf disconnect            # 断开隧道
 rf singbox --apply       # 生成五合一配置，写到 sing-box 并重启
@@ -104,7 +104,7 @@ rf cdn clear        # 清除
 
 - CSV 里的 Ping/速度是 VPNGate 日本侧测的，到你机器的真实延迟一定要用 `rf test` 从本机测。
 - 节点是志愿者共享的，随时上下线，住宅 IP 也随时会变，列表只是快照，要定时重拉重测。
-- `rf connect` 会改本机默认路由，脚本已尽量给当前 SSH 连接留直连路由；v0.3 会改成策略路由（只让代理流量走隧道）。
+- `rf connect` 不改本机默认路由（v0.2.1 起用策略路由：只有 `nobody` 身份的隧道代理流量走 `tun0`，SSH/面板/Komari 走主路由）；v0.2 及之前会切默认路由，面板触发时曾把管理链路顶断。
 
 ## 按 ISP 挑节点（v0.2）
 
@@ -156,4 +156,4 @@ GPL-3.0（与 sing-box-yg 一致）。
 
 ## 路线图
 
-见 [DESIGN.md](DESIGN.md)。v0.1 是命令行版；v0.2 加按 ISP 挑节点和 IP 积累；网页面板与完整卸载已随 v0.2 一起交付；v0.3 加 SoftEther 直连、冷备池、自动刷新。
+见 [DESIGN.md](DESIGN.md)。v0.1 是命令行版；v0.2 加按 ISP 挑节点和 IP 积累；网页面板与完整卸载已随 v0.2 一起交付；v0.2.1 修策略路由（隧道不再切默认路由，管理流量隔离）；v0.2.2 加 `rf ports sync`/`rf subfix`（端口同步与订阅重写）；v0.2.3 修 Reality 公钥错配与自签证书 SAN；v0.2.4 换 LE 证书与 google.com 握手目标；v0.2.5 订阅 URL 防五合一脚本污染；v0.2.6 修 Reality 握手 server 带端口；v0.2.7 握手目标改 IP 绕 DNS；v0.2.8 TUIC 补 ALPN h3；v0.2.9 VLESS 改 Reality 为标准 TLS（Xray 不兼容 Reality）；v0.3 加 SoftEther 直连、冷备池、自动刷新。
