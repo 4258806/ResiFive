@@ -1,4 +1,4 @@
-# ResiFive 设计文档 (v0.2)
+# ResiFive 设计文档 (v0.2.1)
 
 ## 目标
 
@@ -20,7 +20,8 @@
 ┌──────────────────────────────┐
 │ 下层:VPNGate 隧道管理         │  rf connect/status/disconnect
 │ 拉节点 -> 实测 -> 连 OpenVPN   │  openvpn + 隧道 SOCKS5 代理
-│ 隧道是默认路由,出口是节点 IP   │
+│ 策略路由:只有代理走 tun0,管理  │  v0.2.1:主默认路由不动,
+│ 流量走主路由,出口是节点 IP     │  隧道不再切默认路由
 └──────────────┬───────────────┘
                │ OpenVPN 隧道
                ▼
@@ -135,12 +136,34 @@ hosting/datacenter/vps/cloud 等）即判机房；查不到判未知；其余默
 （不联网）。最多 500 条，超了按最后见到时间淘汰，收藏的永不淘汰。
 面板做的时候直接读这个库，不用另起一套。
 
-## 已知限制（v0.2，老实写出来）
+## 策略路由（v0.2.1 已做，修 2026-12-11 面板连隧道断管理链路）
+
+2026-12-11 面板 `/api/connect` 连上节点后 SSH 和面板全断，只能去
+RackNerd 控制台重启。病因：openvpn 按 VPNGate 配置执行
+`redirect-gateway`，把默认路由切进隧道，管理流量回程走隧道死亡；
+旧的 `keep_ssh_route` 只给 `SSH_CLIENT` 一个 IP 留 `/32` 直连路由，
+面板触发时 `SSH_CLIENT` 为空，等于没保护——已删掉。
+
+v0.2.1 的做法（顺序不能反，见 `rf.py` 的 `setup_policy_route`）：
+
+1. openvpn 加 `--route-nopull --route-noexec`，完全不碰路由表，
+   主默认路由全程不动，管理流量结构上就不可能断；
+2. openvpn 起后、确认 `tun0` 存在，再建策略路由：
+   `ip route add default dev tun0 table 100`、
+   `ip rule add fwmark 0x1 lookup 100 priority 100`、
+   `iptables -t mangle -A OUTPUT -m owner --uid-owner nobody
+   -j MARK --set-mark 0x1`；
+3. 隧道 SOCKS5 代理以 `nobody` 身份跑（`Popen` 的 `user="nobody"`），
+   只有它的出站流量被打 mark 走 `tun0`，出口是节点 IP；其余一切
+   （SSH、面板、Komari agent、openvpn 本身）走主路由表；
+4. `rf disconnect` 无论状态文件在不在，都清掉策略路由残留；
+   新增/删除都幂等（建之前先清残留，删时忽略不存在的报错）。
+
+## 已知限制（v0.2.1，老实写出来）
 
 1. 只支持 OpenVPN 隧道；SSL-VPN（全球库节点）要等 v0.3。
-2. `rf connect` 会改本机默认路由。脚本已尽量给当前 SSH 连接留一条
-   走原网关的直连路由，但最稳妥的办法是 v0.3 的策略路由（只让代理
-   流量走隧道，管理流量直连）。
+2. ~~`rf connect` 会改本机默认路由~~——v0.2.1 已修：主默认路由不动，
+   只有 `nobody` 身份的隧道代理流量走 `tun0`（策略路由，见上节）。
 3. 隧道 SOCKS5 代理是极简版：无认证、只支持 TCP CONNECT、不支持 UDP。
    只监听本机，不对外暴露。账号密码与 UDP 是 v0.3 的事。
 4. VMess WS 在 v0.2 是明文 WS；上 TLS（接 acme 证书）是 v0.3。
@@ -155,6 +178,7 @@ hosting/datacenter/vps/cloud 等）即判机房；查不到判未知；其余默
 - 冷备池：默认 2–3 个备用节点，主连接断了秒切。
 - 自动刷新：定时重拉节点、重测，列表永不过期；节点评分按实测速度排。
 - 策略路由：只让代理流量走隧道，管理流量（面板、SSH）直连。
+  ——已在 v0.2.1 做完（见“策略路由”一节），不再是 v0.3 的事。
 - 代理认证与 UDP：SOCKS5 加账号密码、支持 UDP associate。
 - VMess WS 上 TLS：接现成的 acme 证书；Reality 公钥自动生成并印客户端链接。
 - 网页面板：节点列表、测速、切换、收藏，照着 AimiliVPN 好用的部分抄，
