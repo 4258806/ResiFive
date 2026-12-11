@@ -832,7 +832,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         # --- API(全部要登录) ---
-        if self._require_login() is None:
+        session = self._require_login()
+        if session is None:
+            return
+        if path == "/api/csrf":
+            # 新开标签页时 sessionStorage 里没有 CSRF token(按标签页分),
+            # 但 cookie 跨标签页共享、会话还在,直接把会话的 token 发回去,
+            # 前端存进 sessionStorage 后再发改状态的请求就不会 403。
+            # (2026-12-11 修面板保存报"请求无效":只在登录页写一次 token
+            # 的做法,新标签页即使已登录也没有 token。)
+            self._send_json({"ok": True, "csrf": session.get("csrf", "")})
             return
         if path == "/api/status":
             self._send_json(api_status())
