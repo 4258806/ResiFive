@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-singbox.py - ResiFive 的 sing-box 五合一配置生成器 (v0.2)
+singbox.py - ResiFive 的 sing-box 五合一配置生成器 (v0.2.6)
 只依赖 Python 3 标准库(+生成自签证书时用系统 openssl)。
 
 端口常量(冻结):下面的端口一经定稿,以后版本永不改动。
@@ -38,18 +38,37 @@ PORTS = {
     # 隧道 SOCKS5 代理(rf connect 起的那个),五合一 outbound 的出口。
     # 只监听 127.0.0.1,不对外暴露。
     "tunnel_socks": 11801,
-    # 五合一协议入站端口
-    "vless_reality": 14443,   # VLESS + Reality + Vision
-    "vmess_ws": 14444,        # VMess + WebSocket(明文 WS,v0.2;TLS 见 v0.3)
-    "hysteria2": 14445,       # Hysteria2(UDP,需 TLS 自签证书)
-    "tuic": 14446,            # TUIC v5(UDP,需 TLS 自签证书)
-    "anytls": 14447,          # AnyTLS(TCP,需 TLS 自签证书)
+    # 五合一协议入站端口(2026-12-11 用户经五合一脚本改端口后同步:
+    # VLESS 19097 / VMess 2052 / Hy2 34207 / TUIC 47972 / AnyTLS 61191)
+    "vless_reality": 19097,   # VLESS + Reality + Vision
+    "vmess_ws": 2052,         # VMess + WebSocket(明文 WS,v0.2;TLS 见 v0.3)
+    "hysteria2": 34207,       # Hysteria2(UDP,需 TLS 自签证书)
+    "tuic": 47972,            # TUIC v5(UDP,需 TLS 自签证书)
+    "anytls": 61191,          # AnyTLS(TCP,需 TLS 自签证书)
 }
 
 # Reality 握手目标:客户端先跟这个站握手,再由 sing-box 接管。
 # 用常见大站,不要填不存在的域名。
-REALITY_DEST = "www.microsoft.com:443"
-REALITY_SERVER_NAMES = ["www.microsoft.com"]
+# 注意:handshake.server 只能填主机名/IP,不能带端口(端口另有
+# server_port 字段)。之前写成 "www.google.com:443" 带端口,
+# sing-box 拿整个串当主机名去解析,自然 NXDOMAIN。
+# 2026-12-11 再改:修掉带端口的写法后,握手仍报 "processed
+# invalid connection",且 sing-box 自己当客户端也连不上。
+# 根因是这台机上 Go 的解析器连 "www.google.com" 也解析不出
+# (出站能连是因为客户端先解析好 IP 再发过来,服务端不用解析;
+# Reality 握手是服务端自己拨号,必须自己解析)。
+# 绕过办法:握手目标直接写 google.com 的 IP,不走 DNS;
+# SNI 仍用 www.google.com(由 server_name 决定),IP 只用来拨号。
+REALITY_DEST = "142.251.156.119"
+REALITY_SERVER_NAMES = ["www.google.com"]
+
+# Hy2/TUIC/AnyTLS 的 TLS 证书:优先用面板域名的 Let's Encrypt 证书
+# (公开可信,客户端不用跳过校验就能连);没有/过期才退回自签证书。
+# LE 证书 2027-03-10 到期,续期 cron 随 AimiliVPN 删掉了,到期前要接续期。
+LE_CERT_DIR = "/var/lib/aimilivpn-acme/rn-vpn.xyg.kdns.fr_ecc"
+LE_CERT_FILE = os.path.join(LE_CERT_DIR, "fullchain.cer")
+LE_KEY_FILE = os.path.join(LE_CERT_DIR, "rn-vpn.xyg.kdns.fr.key")
+LE_DOMAIN = "rn-vpn.xyg.kdns.fr"
 
 # 凭证与证书默认放状态目录,不要放进仓库,也不要写进 README。
 DEFAULT_STATE_DIR = os.path.expanduser("~/.local/share/resifive")
@@ -62,6 +81,32 @@ def state_dir():
     d = os.environ.get("RF_STATE_DIR") or DEFAULT_STATE_DIR
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def _apply_port_overrides():
+    """端口覆盖:用户在五合一脚本里改了端口后,`rf ports sync` 会把新端口
+    写到状态目录的 ports.json;这里读它并覆盖 PORTS,缺文件/坏文件时
+    保持冻结默认值不动。generate_config() 每次调用都会先跑一次,
+    保证同进程内改完立即生效。"""
+    try:
+        with open(os.path.join(state_dir(), "ports.json")) as f:
+            ov = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(ov, dict):
+        return
+    for k, v in ov.items():
+        if k in PORTS and isinstance(v, int) and 1 <= v <= 65535:
+            PORTS[k] = v
+    # 五个入站端口必须互不相同,否则 sing-box 起不来;冲突时恢复默认
+    ins = [PORTS[k] for k in ("vless_reality", "vmess_ws", "hysteria2",
+                              "tuic", "anytls")]
+    if len(set(ins)) != 5:
+        PORTS.update({"vless_reality": 14443, "vmess_ws": 14444,
+                      "hysteria2": 14445, "tuic": 14446, "anytls": 14447})
+
+
+_apply_port_overrides()
 
 
 def _b64url(nbytes):
@@ -94,11 +139,47 @@ def load_or_create_credentials():
     return creds
 
 
+def _detect_server_ip():
+    """客户端连的服务器 IP(写进证书 SAN,供 Hy2/TUIC/AnyTLS 校验)。
+    先读五合一脚本的 server_ip.log,读不到就返回 ''(只写 DNS SAN)。"""
+    for p in ("/etc/s-box/server_ip.log", "/etc/s-box/server_ipcl.log"):
+        try:
+            with open(p) as f:
+                ip = f.read().strip()
+            if ip:
+                return ip
+        except OSError:
+            continue
+    return ""
+
+
+def _tls_cert_paths():
+    """Hy2/TUIC/AnyTLS 的证书:优先用 LE 证书(公开可信),其次自签。
+    自签证书即使带 SAN 也过不了校验(不在任何信任库里),客户端
+    必须跳过校验才能连;v2rayN 没把 allowInsecure 传给 AnyTLS,
+    所以自签这条路在 AnyTLS/TUIC 上走不通。LE 证书是正解。
+    返回 (crt, key),都没有返回 (None, None)。"""
+    if os.path.exists(LE_CERT_FILE) and os.path.exists(LE_KEY_FILE):
+        # openssl checkend:证书在 86400 秒(1 天)内不过期则返回 0
+        r = subprocess.run(
+            ["openssl", "x509", "-in", LE_CERT_FILE, "-noout",
+             "-checkend", "86400"],
+            capture_output=True, timeout=10)
+        if r.returncode == 0:
+            return LE_CERT_FILE, LE_KEY_FILE
+    return ensure_selfsigned_cert()
+
+
 def ensure_selfsigned_cert():
     """给 Hy2/TUIC/AnyTLS 用的自签证书。文件已存在就直接复用;
     没有就调系统 openssl 现场生成(没有 openssl 就返回 None,
     调用方在配置里留占位路径并打印警告,不伪造证书)。
-    自签证书只做加密,不做身份校验,协议本身不依赖 CA。"""
+    自签证书只做加密,不做身份校验,协议本身不依赖 CA。
+    必须是叶子证书(非 CA)且带 SAN:旧证书是 CA:TRUE 且无 SAN,
+    Go 的 x509 校验直接拒掉(AnyTLS/TUIC 报错
+    "certificate is not standards compliant"),即使客户端设了
+    allowInsecure 也一样——v2rayN 没把那个参数传给 AnyTLS。
+    SAN 里写 DNS:resifive + 服务器 IP,客户端按 IP 连也能校验通过。"""
     sd = state_dir()
     crt = os.path.join(sd, CERT_FILE)
     key = os.path.join(sd, KEY_FILE)
@@ -112,10 +193,18 @@ def ensure_selfsigned_cert():
             break
     if not openssl:
         return None, None
+    san = "DNS:resifive"
+    ip = _detect_server_ip()
+    if ip:
+        san += f",IP:{ip}"
     r = subprocess.run(
         [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
          "-keyout", key, "-out", crt, "-days", "3650",
-         "-subj", "/CN=resifive"],
+         "-subj", "/CN=resifive",
+         "-addext", f"subjectAltName={san}",
+         "-addext", "basicConstraints=CA:FALSE",
+         "-addext", "keyUsage=digitalSignature,keyEncipherment",
+         "-addext", "extendedKeyUsage=serverAuth"],
         capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         return None, None
@@ -136,31 +225,30 @@ def generate_config(exit_mode="tunnel"):
     Hy2/TUIC/AnyTLS 用自签证书加密。"""
     if exit_mode not in ("tunnel", "direct"):
         raise ValueError(f"出口模式只认 tunnel/direct,不是 {exit_mode!r}")
+    _apply_port_overrides()  # 同进程内改完 ports.json 也能立即生效
     creds = load_or_create_credentials()
-    crt, key = ensure_selfsigned_cert()
+    crt, key = _tls_cert_paths()
     if crt is None:
-        print("警告:本机没有 openssl,自签证书没生成;"
-              "Hy2/TUIC/AnyTLS 的证书路径先留占位,装好 openssl 后"
+        print("警告:没有可用的 TLS 证书;"
+              "Hy2/TUIC/AnyTLS 的证书路径先留占位,装好证书后"
               "重跑 rf singbox 即可", file=sys.stderr)
         crt, key = "/path/to/selfsigned.crt", "/path/to/selfsigned.key"
 
     tls = {"enabled": True, "certificate_path": crt, "key_path": key}
 
     inbounds = [
-        {  # 1. VLESS + Reality + Vision:最常用,不用域名不用证书
-            "type": "vless", "tag": "vless-reality",
+        {  # 1. VLESS + TLS:标准 TLS,用面板域名的 LE 证书。
+            # 曾用 Reality,但 Xray 客户端连不上(sing-box 客户端
+            # 能通,实测 HTTP 302;Xray 一律 "processed invalid
+            # connection")。Reality 握手目标用 IP 绕 DNS 后 sing-box
+            # 通了,Xray 仍不通,疑似 Xray 与 sing-box 1.14.8 的
+            # Reality 实现不兼容。改回标准 TLS,各客户端都稳。
+            # (2026-12-11 v0.2.9;Reality 配置保留在 REALITY_* 常量
+            # 与 credentials.json 里,需要时可再切回去。)
+            "type": "vless", "tag": "vless-tls",
             "listen": "0.0.0.0", "listen_port": PORTS["vless_reality"],
             "users": [{"uuid": creds["vless_uuid"], "flow": "xtls-rprx-vision"}],
-            "tls": {
-                "enabled": True, "server_name": REALITY_SERVER_NAMES[0],
-                "reality": {
-                    "enabled": True,
-                    "handshake": {"server": REALITY_DEST,
-                                  "server_port": 443},
-                    "private_key": creds["reality_private_key"],
-                    "short_id": [creds["reality_short_id"]],
-                },
-            },
+            "tls": dict(tls, server_name="rn-vpn.xyg.kdns.fr"),
         },
         {  # 2. VMess + WebSocket:v0.2 明文 WS,TLS 走 v0.3(接 acme 证书)
             "type": "vmess", "tag": "vmess-ws",
@@ -180,7 +268,11 @@ def generate_config(exit_mode="tunnel"):
             "users": [{"uuid": creds["tuic_uuid"],
                        "password": creds["tuic_password"]}],
             "congestion_control": "bbr",
-            "tls": dict(tls),
+            # TUIC 走 QUIC,必须显式声明 ALPN h3,缺了它客户端
+            # 的 QUIC 握手谈不拢、一个连接都到不了服务端。
+            # (2026-12-11 对比 3T:3T 的 TUIC 有 alpn h3,能通;
+            # rn-sjc 的没有,一个包都没到过。Hy2 不用显式写也能通。)
+            "tls": dict(tls, alpn=["h3"]),
         },
         {  # 5. AnyTLS(TCP,自签证书)
             "type": "anytls", "tag": "anytls",
