@@ -4,11 +4,31 @@
 
 function csrf() { return sessionStorage.getItem('rf_csrf') || ''; }
 
+async function ensureCsrf() {
+  // 新开标签页时 sessionStorage 为空,但 cookie 还在、会话有效,
+  // 直接问服务端拿当前会话的 CSRF token,存回去再发请求。
+  // (2026-12-11 修面板保存报"请求无效":只在登录页写一次 token
+  // 的做法,新标签页即使已登录也没有 token,改状态的 POST 全 403。)
+  let t = csrf();
+  if (t) return t;
+  try {
+    const r = await fetch('/api/csrf');
+    if (r.ok) {
+      const d = await r.json();
+      if (d && d.csrf) {
+        sessionStorage.setItem('rf_csrf', d.csrf);
+        return d.csrf;
+      }
+    }
+  } catch (e) { /* 拿不到就走老路,服务端会报 401/403 */ }
+  return '';
+}
+
 async function api(path, opts) {
   opts = opts || {};
   opts.headers = opts.headers || {};
   if (opts.method && opts.method !== 'GET') {
-    opts.headers['X-CSRF-Token'] = csrf();
+    opts.headers['X-CSRF-Token'] = await ensureCsrf();
     opts.headers['Content-Type'] = 'application/json';
   }
   const r = await fetch(path, opts);
