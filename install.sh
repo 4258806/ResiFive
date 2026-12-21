@@ -64,7 +64,7 @@ RF_BIN="/usr/local/bin/rf"
 PANEL_BIN="/usr/local/bin/resifive-panel"
 # 二进制发布:版本与公开仓库 Release tag 同步(发版时改这一处)。
 # 更新检测(面板)同样指向该仓库 Releases。
-RESIFIVE_VERSION="${RESIFIVE_VERSION:-0.3.19}"
+RESIFIVE_VERSION="${RESIFIVE_VERSION:-0.3.20}"
 RESIFIVE_RELEASE_BASE="${RESIFIVE_RELEASE_BASE:-https://github.com/4258806/ResiFive/releases/download}"
 INSTALL_MODE="${RESIFIVE_INSTALL_MODE:-binary}"
 LOCAL_TARBALL=""
